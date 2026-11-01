@@ -1,0 +1,25 @@
+# All tooling lives in the container; nothing is installed on the host.
+#
+#   docker compose build
+#   docker compose run --rm sdk pebble build
+#
+# The image runs as UID/GID 1000 so build/ stays owned by you. If your host
+# account uses different ids, build with:
+#   docker compose build --build-arg UID=$(id -u) --build-arg GID=$(id -g)
+services:
+  sdk:
+    build:
+      context: ./docker
+      args:
+        UID: "1000"
+        GID: "1000"
+    image: pebble-sdk:local
+    working_dir: /project
+    environment:
+      SDL_VIDEODRIVER: dummy
+      PEBBLE_TOOL_NO_ANALYTICS: "1"
+    volumes:
+      - .:/project
+      # The emulator and its phone-side JS take the host's time zone, so the
+      # clock and the computed sunrise/sunset match what the watch would show.
+      - /etc/localtime:/etc/localtime:ro

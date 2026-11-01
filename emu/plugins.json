@@ -1,0 +1,34 @@
+{
+  "music/track": [
+    {"instanceId": "track", "properties": {
+      "title":   {"shortText": {"text": "Für Elise (Bagatelle Nr. 25)"}},
+      "artist":  {"shortText": {"text": "Björk Guðmundsdóttir"}},
+      "playing": {"boolean": {"value": true}}
+    }}
+  ],
+  "notifications/notification": [
+    {"instanceId": "1", "properties": {"app": {"shortText": {"text": "Chat"}}}},
+    {"instanceId": "2", "properties": {"app": {"shortText": {"text": "Mail"}}}},
+    {"instanceId": "3", "properties": {"app": {"shortText": {"text": "Mail"}}}}
+  ],
+  "calendar/event": [
+    {"instanceId": "0", "properties": {
+      "name":      {"shortText": {"text": "Team Standup"}},
+      "starts_at": {"shortText": {"text": "14:00"}},
+      "all_day":   {"boolean": {"value": false}}
+    }}
+  ],
+  "phone/phone_state": [
+    {"instanceId": "phone", "properties": {
+      "battery_level": {"numericValue": {"value": 72}, "shortText": {"text": "72%"}}
+    }}
+  ],
+  "weather/location": [
+    {"instanceId": "home", "properties": {
+      "temperature":    {"shortText": {"text": "19°C"}, "numericValue": {"value": 19}},
+      "high":           {"shortText": {"text": "21°C"}, "numericValue": {"value": 21}},
+      "low":            {"shortText": {"text": "14°C"}, "numericValue": {"value": 14}},
+      "condition_code": {"longText": {"text": "sun"}}
+    }}
+  ]
+}

@@ -1,0 +1,161 @@
+{
+  "name": "termface",
+  "author": "mika",
+  "version": "1.2.0",
+  "license": "MIT",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {
+    "pebble-clay": "1.0.4"
+  },
+  "pebble": {
+    "displayName": "termface",
+    "uuid": "28422615-af5f-4dc2-9727-70849f6316ed",
+    "sdkVersion": "3",
+    "manifestVersion": 2,
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "location",
+      "health",
+      "configurable"
+    ],
+    "usesPermissions": [
+      "Location",
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com"
+          ]
+        }
+      },
+      "Calendar",
+      "Notifications",
+      "ReadMusic"
+    ],
+    "messageKeys": [
+      "TEMP_TXT",
+      "MUSIC_TITLE",
+      "MUSIC_ARTIST",
+      "MUSIC_PLAYING",
+      "NOTIF_COUNT",
+      "READY",
+      "CFG_TIME_SIZE",
+      "CFG_DATE_SIZE",
+      "CFG_FAHRENHEIT",
+      "CAL_TEXT",
+      "WX_TEXT",
+      "CAL_TIME",
+      "SUN_RISE",
+      "SUN_SET",
+      "PHONE_BATT",
+      "CFG_PAGE_REVERT",
+      "CFG_WX_INTERVAL",
+      "CFG_WX_STALE",
+      "CFG_BATT_WARN",
+      "CFG_BATT_ALERT"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu-icon.png",
+          "menuIcon": true
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_15",
+          "file": "fonts/DejaVuSansMono.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[\\u0020-\\u007e\\u00b0]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_16",
+          "file": "fonts/DejaVuSansMono.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[\\u0020-\\u007e\\u00a0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_18",
+          "file": "fonts/DejaVuSansMono.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[\\u0020-\\u007e\\u00a0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_20",
+          "file": "fonts/DejaVuSansMono.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[\\u0020-\\u007e\\u00a0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_BOLD_48",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[0-9: ]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_BOLD_56",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[0-9: ]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_BOLD_60",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[0-9: ]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_BOLD_64",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[0-9: ]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_DATE_18",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[a-z0-9 .\\u00e0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_DATE_20",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[a-z0-9 .\\u00e0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_DATE_22",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[a-z0-9 .\\u00e0-\\u00ff]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_TERM_DATE_24",
+          "file": "fonts/DejaVuSansMono-Bold.ttf",
+          "compatibility": "2.7",
+          "characterRegex": "[a-z0-9 .\\u00e0-\\u00ff]"
+        }
+      ]
+    }
+  }
+}
