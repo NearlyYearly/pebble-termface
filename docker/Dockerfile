@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # uv, from its own image rather than `curl | sh`, so it is pinned like the rest.
-COPY --from=ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /uvx /usr/local/bin/
 
 # Run as the host user so build artifacts are not left root-owned.
 ARG UID=1000
@@ -35,8 +35,8 @@ ENV PEBBLE_TOOL_NO_ANALYTICS=1
 # The Core Devices SDK distribution: pebble-tool from PyPI, the SDK from
 # sdk.repebble.com. Both pinned; `pebble sdk install latest` is deliberately
 # not used.
-ARG PEBBLE_TOOL_VERSION=5.1.2
-ARG PEBBLE_SDK_VERSION=4.33.1
+ARG PEBBLE_TOOL_VERSION=5.3.0
+ARG PEBBLE_SDK_VERSION=4.44
 RUN uv tool install --python 3.11 "pebble-tool==${PEBBLE_TOOL_VERSION}"
 RUN pebble sdk install "${PEBBLE_SDK_VERSION}"
 

@@ -11,7 +11,7 @@ Latin-1 range, so a `Besprechung mit Müller` renders as itself rather than
 with boxes.
 
 ```
- ▭ 78% ⍾ ●○○       ☏ 72  ✉ 3       status bar: battery, alarm bell, page dots,
+ ▭ 78%   ●○○       ☏ 72  ✉ 3       status bar: battery, page dots,
  18:00                             phone battery, notifications, link
  thu 24 sep                        179×47px clock, bright green; weekday + date
  ------------------------------
@@ -25,8 +25,8 @@ with boxes.
 
 Up to 1.2.0 the bottom block was a shell prompt: `~$ alarm 06:30` when an
 alarm was due, then `~$ _`, or the track and artist playing on the phone.
-The alarm now shows only as the bell in the status bar, and termface no
-longer shows what is playing.
+Up to 1.3.0 a bell in the status bar marked an alarm within the day.
+termface no longer shows alarms or what is playing.
 
 ## Colours
 
@@ -70,24 +70,32 @@ docker compose run --rm sdk bash -c \
    pebble screenshot --emulator emery screenshots/out.png'
 ```
 
-The emulator's phone side (pypkjs 3, shipped with pebble-tool 5.1) hosts the
+The emulator's phone side (pypkjs 3.1, shipped with pebble-tool 5.3) hosts the
 Pebble app's built-in plugin sources, so the face's real `subscribeToSource`
 path runs there. With nothing set, it serves pypkjs's own sample data (two
 notifications, a `Design review` event, Palo Alto weather). `emu/plugins.json`
 holds this README's sample data instead; point `PYPKJS_PLUGIN_FIXTURES` at it.
 The file is watched, so editing it while the emulator runs updates the face —
 an empty `"notifications/notification": []` removes the badge. The health
-values have their own `emu-*` commands:
+values have their own `emu-*` commands, and taking the emulated watch off the
+charger starts the uptime:
 
 ```bash
 docker compose run --rm -e PYPKJS_PLUGIN_FIXTURES=emu/plugins.json sdk bash -c '
   E="--emulator emery"
   pebble install $E && sleep 12
+  pebble emu-battery $E --percent 80 --charging; pebble emu-battery $E --percent 78
+  sleep 20                                       # see below
   pebble emu-steps $E 8421; pebble emu-sleep $E 440 --restful 180
   pebble emu-set-timeline-quick-view $E on       # overlay, see below
   pebble emu-tap $E                              # next stat page
   pebble screenshot --no-open $E screenshots/out.png'
 ```
+
+The order matters. Health values sent in the first seconds after the charger
+comes off are dropped, hence the pause, and a charger event wipes injected
+sleep whenever it comes, so page 3 shows `sleep --` in any run that touches
+the charger. `screenshots/emery_page3.png` comes from a run without one.
 
 To bypass the phone side entirely, `pebble send-app-message` writes the
 message keys directly. It wants the numeric key ids from `build/appinfo.json`
@@ -200,7 +208,6 @@ emulator capture) and `icon_48x48.png` / `icon_80x80.png` / `icon_144x144.png`.
 | Heart rate | `HealthService` (`HealthMetricHeartRateBPM`) | yes | yes |
 | Battery, charging | `BatteryStateService` | yes | yes |
 | Bluetooth `!bt` warning | `ConnectionService` | yes | yes |
-| Next alarm (bell) | `alarm_service_peek_next()` (firmware 4.33+) | yes | yes |
 | Uptime (time off the charger) | `BatteryStateService`, unplug time in persistent storage | yes | yes |
 | Temperature, sky | phone plugin `weather/location`, else Open-Meteo | no | yes |
 | Sunrise / sunset | computed on the phone from its location | no network | yes |
@@ -215,10 +222,10 @@ heart-rate sensor and the `hr` row always reads `--` there. Real hardware
 (`boards/obelix/defconfig`) has `CONFIG_HRM_GH3X2X=y` — a Goodix GH3x2x PPG
 sensor — so it should read on a watch, but that is untested here.
 
-`pebble emu-heart-rate` exists, but the emulator firmware in SDK 4.33.1 still
-has the stub and ignores it (tried: the row stays `--`). PebbleOS turned the
-stub into a QEMU driver on 2026-10-06. A trial with SDK 4.44 still read `--`
-six seconds after an injected reading; the face takes the value from
+`pebble emu-heart-rate` exists, but the emulator firmware in SDK 4.33.1 had
+the stub and ignored it. PebbleOS turned the stub into a QEMU driver on
+2026-10-06, yet with SDK 4.44, which this face is built with, the row still
+reads `--` a minute after an injected reading. The face takes the value from
 `health_service_peek_current_value()`, which may only change while the
 firmware is sampling the sensor, so that is not conclusive either way.
 
@@ -226,11 +233,10 @@ Note the developer hardware-information page lists "Heart Rate Monitor: No" for
 Pebble Time 2. The firmware disagrees: `board_obelix.c` includes
 `<pbl/drivers/hrm/gh3x2x.h>` and wires up a real `HRMDevice`.
 
-Two more things the emulator cannot show: `pebble emu-bt-connection --connected
-no` does not reach the app's connection handler, so the `!bt` warning stays
-unverified there, and there is no CLI way to set an alarm, so the bell is
-verified by reading the code only. Everything else in this
-README was captured from the emulator.
+One more thing the emulator cannot show: `pebble emu-bt-connection --connected
+no` does not reach the app's connection handler (still true with SDK 4.44), so
+the `!bt` warning stays unverified there. Everything else in this README was
+captured from the emulator.
 
 ### The important caveat
 
@@ -297,7 +303,7 @@ From Pebble app **1.16.0.4** on, only a pbw with `"manifestVersion": 2` may
 subscribe to plugin sources. An older (legacy) pbw is refused with *Using
 plugins needs "manifestVersion": 2 in appinfo.json*, and every plugin-fed row
 stays empty; Open-Meteo still fills the temperature. termface is version 2
-since 1.2.0, and the pinned SDK 4.33.1 carries the field into the pbw as is.
+since 1.2.0, and the pinned SDK 4.44 carries the field into the pbw as is.
 
 A version 2 app gets only what `usesPermissions` in `package.json` declares,
 and the app asks you to approve each one once:
@@ -316,7 +322,7 @@ in the emulator about any request the phone would refuse.
 **Health.** Since app 2.0 the watch can also refuse an app the health data
 (steps, heart rate, distance, calories, active minutes, sleep). That is
 enforced for apps whose binary carries SDK version 5.113 or later; termface's
-says 5.106 (SDK 4.33.1), so its `health` capability keeps it working
+says 5.110 (SDK 4.44), so its `health` capability keeps it working
 unless you switch on the app's permission enforcement for older apps, in
 which case it gets a health toggle. An SDK new enough to stamp 5.113 refuses
 to build an app that uses health without `"Health"` in `usesPermissions`, so
@@ -337,7 +343,10 @@ what this face is built against.
 
 The stat block has three pages. A **tap or wrist flick** cycles forward, and
 the face returns to page 1 by itself after 15 seconds, so a glance always shows
-the default. Three dots in the status bar show which page is up.
+the default. Three dots in the status bar show which page is up. They sit
+in the middle of the bar; when the right-hand side is wide (a phone at 100)
+they centre in the space that is left, and if 10+ notifications make it
+narrower still they shrink to fit.
 
 | Page 1 - now | Page 2 - context | Page 3 - the day |
 |---|---|---|
@@ -510,7 +519,7 @@ Measured from emulator screenshots at the default 62/26:
 
 | Element | y | height |
 |---|---|---|
-| Status bar glyphs | 4–14 | 11px |
+| Status bar | 3–15 | 13px (16px digits, icons drawn to match) |
 | Clock digits | 26–72 | 47px (179px wide) |
 | Date | 82–101 | 20px |
 | Stat rows | 115–175 | 3 × 22px |

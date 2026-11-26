@@ -46,10 +46,6 @@
 #define BATT_WARN_DEFAULT        30
 #define BATT_ALERT_DEFAULT       15
 
-// The status bar's bell shows once the next alarm is less than a day away:
-// "the one that wakes me", not next Monday's.
-#define ALARM_HORIZON_S (24 * 60 * 60)
-
 // Values of the READY key the watch sends to the phone.
 #define READY_REFRESH 1   // refresh the weather rows
 #define READY_RESEND  2   // the watch (re)started: push everything you have
@@ -91,8 +87,7 @@ typedef struct {
 static Window     *s_window;
 static Layer      *s_canvas;
 
-static GFont s_f_status;   // 15 regular, fixed
-static GFont s_f_footer;   // 16 regular, fixed
+static GFont s_f_small;   // 16 regular, fixed: status bar and footer
 static GFont s_f_stat;     // 18 regular, fixed
 static GFont s_f_stat_lg;  // 20 regular, the footer-free pages
 static GFont s_f_date;     // configurable
@@ -117,9 +112,8 @@ static int s_batt_warn       = BATT_WARN_DEFAULT;
 static int s_batt_alert      = BATT_ALERT_DEFAULT;
 
 // Monospace advance width per font, measured once at load.
-static int s_adv_status;
+static int s_adv_small;
 static int s_adv_stat;
-static int s_adv_footer;
 static int s_adv_stat_lg;
 
 static char s_time_buf[8]  = "--:--";
@@ -138,7 +132,6 @@ static int    s_phone_batt     = -1;   // percent, -1 == unknown
 
 static BatteryChargeState s_batt;
 static bool   s_connected = true;
-static time_t s_next_alarm = 0;        // 0 == none within the horizon
 static time_t s_unplugged_at = 0;      // charger last came off; 0 == on it, or never seen
 static int    s_mins_since_wx_request = 0;
 
@@ -333,7 +326,7 @@ static void compute_layout(int h) {
   APP_LOG(APP_LOG_LEVEL_DEBUG, "adv: f18=%d (%d cols) f20=%d (%d cols) f16=%d (%d cols)",
           s_adv_stat,    s_adv_stat    ? (200 - 2 * PAD) / s_adv_stat    : 0,
           s_adv_stat_lg, s_adv_stat_lg ? (200 - 2 * PAD) / s_adv_stat_lg : 0,
-          s_adv_footer,  s_adv_footer  ? (200 - 2 * PAD) / s_adv_footer  : 0);
+          s_adv_small,  s_adv_small  ? (200 - 2 * PAD) / s_adv_small  : 0);
 }
 
 static void relayout(void) {
@@ -537,70 +530,88 @@ static void draw_rule(GContext *ctx, int y, int w) {
   }
 }
 
+// Status bar icons, drawn to the height of the 16px digits beside them.
+#define ICON_Y      (Y_STATUS + 2)
+#define BATT_W      22    // body; the nub adds 2
+#define BATT_H      12
+#define ENV_W       16
+#define ENV_H       12
+#define PHONE_W      8
+#define PHONE_H     13
+#define DOT_R        4
+#define DOT_GAP     11    // centre to centre
+#define DOT_R_SM     3    // when the status bar is crowded
+#define DOT_GAP_SM   8
+#define DOT_MARGIN   5    // clear space either side of the dots
+
 // Battery glyph: outline + nub + proportional fill.
 static void draw_battery(GContext *ctx, GPoint at, uint8_t percent, bool charging) {
-  const int bw = 20, bh = 10;
   GColor fill = batt_color(percent);
   if (charging) {
     fill = GColorGreen;
   }
 
   graphics_context_set_stroke_color(ctx, COL_LEADER);
-  graphics_draw_rect(ctx, GRect(at.x, at.y, bw, bh));
+  graphics_draw_rect(ctx, GRect(at.x, at.y, BATT_W, BATT_H));
   graphics_context_set_fill_color(ctx, COL_LEADER);
-  graphics_fill_rect(ctx, GRect(at.x + bw, at.y + 3, 2, 4), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(at.x + BATT_W, at.y + 3, 2, BATT_H - 6), 0, GCornerNone);
 
-  int inner = ((bw - 4) * percent) / 100;
+  int inner = ((BATT_W - 4) * percent) / 100;
   if (inner < 1 && percent > 0) {
     inner = 1;
   }
   graphics_context_set_fill_color(ctx, fill);
-  graphics_fill_rect(ctx, GRect(at.x + 2, at.y + 2, inner, bh - 4), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(at.x + 2, at.y + 2, inner, BATT_H - 4), 0, GCornerNone);
 }
 
 // Envelope glyph, used as the "you have notifications" icon.
 static void draw_envelope(GContext *ctx, GPoint at, GColor color) {
-  const int ew = 14, eh = 10;
   graphics_context_set_stroke_color(ctx, color);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_rect(ctx, GRect(at.x, at.y, ew, eh));
-  graphics_draw_line(ctx, GPoint(at.x, at.y), GPoint(at.x + ew / 2, at.y + eh / 2));
-  graphics_draw_line(ctx, GPoint(at.x + ew - 1, at.y), GPoint(at.x + ew / 2, at.y + eh / 2));
+  graphics_draw_rect(ctx, GRect(at.x, at.y, ENV_W, ENV_H));
+  graphics_draw_line(ctx, GPoint(at.x, at.y), GPoint(at.x + ENV_W / 2 - 1, at.y + ENV_H / 2));
+  graphics_draw_line(ctx, GPoint(at.x + ENV_W - 1, at.y), GPoint(at.x + ENV_W / 2, at.y + ENV_H / 2));
 }
 
-// Phone glyph, 7x11: the phone's own battery sits next to it.
+// Phone glyph: the phone's own battery sits next to it.
 static void draw_phone(GContext *ctx, GPoint at, GColor color) {
   graphics_context_set_stroke_color(ctx, color);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_round_rect(ctx, GRect(at.x, at.y, 7, 11), 1);
+  graphics_draw_round_rect(ctx, GRect(at.x, at.y, PHONE_W, PHONE_H), 1);
   graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(at.x + 3, at.y + 8, 1, 1), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(at.x + PHONE_W / 2 - 1, at.y + PHONE_H - 3, 2, 1), 0, GCornerNone);
 }
 
-// Bell glyph, 9x11: an alarm is set for the coming day.
-static void draw_bell(GContext *ctx, GPoint at, GColor color) {
-  graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(at.x + 4, at.y,     1, 2), 0, GCornerNone);     // hanger
-  graphics_fill_rect(ctx, GRect(at.x + 2, at.y + 2, 5, 5), 1, GCornersTop);     // body
-  graphics_fill_rect(ctx, GRect(at.x + 1, at.y + 6, 7, 2), 0, GCornerNone);     // rim
-  graphics_fill_rect(ctx, GRect(at.x + 3, at.y + 9, 3, 1), 0, GCornerNone);     // clapper
-}
+// Page indicator: one dot per stat page, filled for the current one, placed
+// in the free space between `left` and `right`. The dots stay centred on the
+// screen unless the right-hand side comes too close (a phone at 100); then
+// they centre in the free space, and shrink if it is still too narrow (and
+// 10+ notifications on top).
+static void draw_page_dots(GContext *ctx, int w, int left, int right) {
+  int r = DOT_R, gap = DOT_GAP;
+  int half = ((PAGE_COUNT - 1) * gap) / 2 + r;
+  if (2 * (half + DOT_MARGIN) > right - left) {
+    r = DOT_R_SM;
+    gap = DOT_GAP_SM;
+    half = ((PAGE_COUNT - 1) * gap) / 2 + r;
+  }
 
-// Page indicator: one dot per stat page, filled for the current one.
-static void draw_page_dots(GContext *ctx, int w) {
-  const int gap = 9;
-  const int y = Y_STATUS + 8;
-  const int x0 = w / 2 - ((PAGE_COUNT - 1) * gap) / 2;
+  int cx = w / 2;
+  if (cx - half - DOT_MARGIN < left || cx + half + DOT_MARGIN > right) {
+    cx = (left + right) / 2;
+  }
 
+  const int y = ICON_Y + BATT_H / 2;
+  const int x0 = cx - ((PAGE_COUNT - 1) * gap) / 2;
   for (int i = 0; i < PAGE_COUNT; i++) {
     const GPoint at = GPoint(x0 + i * gap, y);
     if (i == s_page) {
       graphics_context_set_fill_color(ctx, COL_PAGE_DOT);
-      graphics_fill_circle(ctx, at, 3);
+      graphics_fill_circle(ctx, at, r);
     } else {
       graphics_context_set_stroke_color(ctx, COL_LEADER);
       graphics_context_set_stroke_width(ctx, 1);
-      graphics_draw_circle(ctx, at, 3);
+      graphics_draw_circle(ctx, at, r);
     }
   }
 }
@@ -668,21 +679,14 @@ static void draw_status_bar(GContext *ctx, int w) {
   char pct[6];
   snprintf(pct, sizeof(pct), "%d%%", s_batt.charge_percent);
 
-  draw_battery(ctx, GPoint(PAD, Y_STATUS + 3), s_batt.charge_percent,
-               s_batt.is_charging);
+  draw_battery(ctx, GPoint(PAD, ICON_Y), s_batt.charge_percent, s_batt.is_charging);
 
-  const int pct_x = PAD + 26;
+  const int pct_x = PAD + BATT_W + 2 + 4;
   graphics_context_set_text_color(ctx, batt_color(s_batt.charge_percent));
-  graphics_draw_text(ctx, pct, s_f_status,
+  graphics_draw_text(ctx, pct, s_f_small,
                      GRect(pct_x, Y_STATUS - 2, 60, H_STATUS),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-  // An alarm within the day: a bell after the percentage.
-  if (s_next_alarm) {
-    draw_bell(ctx, GPoint(pct_x + utf8_len(pct) * s_adv_status + 5, Y_STATUS + 3), COL_LABEL);
-  }
-
-  draw_page_dots(ctx, w);
+  const int left = pct_x + utf8_len(pct) * s_adv_small;
 
   // Right-hand side, built from the edge inwards: notification badge, then
   // either the link-down warning or the phone's battery.
@@ -691,34 +695,38 @@ static void draw_status_bar(GContext *ctx, int w) {
   if (s_notif_count > 0) {
     char cnt[6];
     snprintf(cnt, sizeof(cnt), "%d", s_notif_count > 99 ? 99 : s_notif_count);
-    const int cw = utf8_len(cnt) * s_adv_status;
+    const int cw = utf8_len(cnt) * s_adv_small;
     graphics_context_set_text_color(ctx, COL_NOTE);
-    graphics_draw_text(ctx, cnt, s_f_status,
+    graphics_draw_text(ctx, cnt, s_f_small,
                        GRect(right - cw - BOX_SLACK, Y_STATUS - 2, cw + BOX_SLACK, H_STATUS),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     right -= cw + 3;
-    draw_envelope(ctx, GPoint(right - 14, Y_STATUS + 3), COL_NOTE);
-    right -= 14 + 7;
+    draw_envelope(ctx, GPoint(right - ENV_W, ICON_Y), COL_NOTE);
+    right -= ENV_W + 6;
   }
 
   if (!s_connected) {
-    const int bw = 3 * s_adv_status;
+    const int bw = 3 * s_adv_small;
     graphics_context_set_text_color(ctx, COL_ALERT);
-    graphics_draw_text(ctx, "!bt", s_f_status,
+    graphics_draw_text(ctx, "!bt", s_f_small,
                        GRect(right - bw - BOX_SLACK, Y_STATUS - 2, bw + BOX_SLACK, H_STATUS),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    right -= bw;
   } else if (s_phone_batt >= 0) {
     // The phone's reading is only trustworthy while the link is up.
     char pb[5];
     snprintf(pb, sizeof(pb), "%d", s_phone_batt > 100 ? 100 : s_phone_batt);
-    const int pw = utf8_len(pb) * s_adv_status;
+    const int pw = utf8_len(pb) * s_adv_small;
     graphics_context_set_text_color(ctx, batt_color(s_phone_batt));
-    graphics_draw_text(ctx, pb, s_f_status,
+    graphics_draw_text(ctx, pb, s_f_small,
                        GRect(right - pw - BOX_SLACK, Y_STATUS - 2, pw + BOX_SLACK, H_STATUS),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     right -= pw + 3;
-    draw_phone(ctx, GPoint(right - 7, Y_STATUS + 2), COL_LEADER);
+    draw_phone(ctx, GPoint(right - PHONE_W, ICON_Y - 1), COL_LEADER);
+    right -= PHONE_W;
   }
+
+  draw_page_dots(ctx, w, left, right);
 }
 
 // Time off the charger in the shape procps `uptime` prints it: "4 days, 7:12",
@@ -756,13 +764,13 @@ static void draw_footer_line(GContext *ctx, int y, int usable, const char *label
   int col = 0;
   if (label[0]) {
     graphics_context_set_text_color(ctx, COL_LABEL);
-    graphics_draw_text(ctx, label, s_f_footer, GRect(PAD, y, usable, H_FOOTLN),
+    graphics_draw_text(ctx, label, s_f_small, GRect(PAD, y, usable, H_FOOTLN),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     col = utf8_len(label) + 1;
   }
-  const int x = col * s_adv_footer;
+  const int x = col * s_adv_small;
   graphics_context_set_text_color(ctx, COL_VALUE);
-  graphics_draw_text(ctx, value, s_f_footer, GRect(PAD + x, y, usable - x, H_FOOTLN),
+  graphics_draw_text(ctx, value, s_f_small, GRect(PAD + x, y, usable - x, H_FOOTLN),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
@@ -887,15 +895,6 @@ static void update_time(void) {
   }
 }
 
-// The next enabled alarm, if it fires within the horizon.
-static void poll_alarm(void) {
-  time_t at;
-  s_next_alarm = 0;
-  if (alarm_service_peek_next(&at) && at - time(NULL) <= ALARM_HORIZON_S) {
-    s_next_alarm = at;
-  }
-}
-
 static void request_phone_data(uint8_t what) {
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) == APP_MSG_OK) {
@@ -910,7 +909,6 @@ static void startup_request(void *data) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_time();
-  poll_alarm();
 
   // The watch is the clock for phone-side refreshes, so there is exactly one
   // request per interval however many timers the phone side might have.
@@ -1092,14 +1090,12 @@ static int measure_adv(GFont font) {
 static void main_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
 
-  s_f_status  = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_15));
-  s_f_footer  = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_16));
+  s_f_small   = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_16));
   s_f_stat    = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_18));
   s_f_stat_lg = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_20));
   apply_fonts();
 
-  s_adv_status  = measure_adv(s_f_status);
-  s_adv_footer  = measure_adv(s_f_footer);
+  s_adv_small   = measure_adv(s_f_small);
   s_adv_stat    = measure_adv(s_f_stat);
   s_adv_stat_lg = measure_adv(s_f_stat_lg);
 
@@ -1112,8 +1108,7 @@ static void main_window_load(Window *window) {
 
 static void main_window_unload(Window *window) {
   layer_destroy(s_canvas);
-  fonts_unload_custom_font(s_f_status);
-  fonts_unload_custom_font(s_f_footer);
+  fonts_unload_custom_font(s_f_small);
   fonts_unload_custom_font(s_f_stat);
   fonts_unload_custom_font(s_f_stat_lg);
   fonts_unload_custom_font(s_f_date);
@@ -1165,7 +1160,6 @@ static void init(void) {
   window_stack_push(s_window, true);
 
   update_time();
-  poll_alarm();
 
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   battery_state_service_subscribe(battery_handler);
