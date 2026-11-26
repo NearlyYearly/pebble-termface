@@ -10,9 +10,8 @@ module.exports = [
   {
     type: 'text',
     defaultValue:
-      'The clock and date sizes reflow the whole face. Pick a large clock and ' +
-      'the track title drops from two lines to one to make room; pick a small ' +
-      'one and it gains a line.'
+      'The clock and date sizes reflow the whole face: the rows below them ' +
+      'move and resize to fit whatever the clock and date take.'
   },
   {
     type: 'section',
@@ -22,24 +21,27 @@ module.exports = [
         type: 'select',
         messageKey: 'CFG_TIME_SIZE',
         label: 'Clock',
-        defaultValue: '60',
+        defaultValue: '62',
         options: [
-          { label: 'Small (48px)', value: '48' },
-          { label: 'Medium (56px)', value: '56' },
-          { label: 'Large (60px) - default', value: '60' },
-          { label: 'Huge (64px)', value: '64' }
+          { label: '48 px', value: '48' },
+          { label: '56 px', value: '56' },
+          { label: '60 px', value: '60' },
+          { label: '62 px - default', value: '62' },
+          { label: '64 px', value: '64' }
         ]
       },
       {
         type: 'select',
         messageKey: 'CFG_DATE_SIZE',
         label: 'Date',
-        defaultValue: '20',
+        defaultValue: '26',
         options: [
-          { label: 'Small (18px)', value: '18' },
-          { label: 'Medium (20px) - default', value: '20' },
-          { label: 'Large (22px)', value: '22' },
-          { label: 'Huge (24px)', value: '24' }
+          { label: '18 px', value: '18' },
+          { label: '20 px', value: '20' },
+          { label: '22 px', value: '22' },
+          { label: '24 px', value: '24' },
+          { label: '26 px - default', value: '26' },
+          { label: '28 px', value: '28' }
         ]
       }
     ]

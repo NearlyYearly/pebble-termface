@@ -1,11 +1,4 @@
 {
-  "music/track": [
-    {"instanceId": "track", "properties": {
-      "title":   {"shortText": {"text": "Für Elise (Bagatelle Nr. 25)"}},
-      "artist":  {"shortText": {"text": "Björk Guðmundsdóttir"}},
-      "playing": {"boolean": {"value": true}}
-    }}
-  ],
   "notifications/notification": [
     {"instanceId": "1", "properties": {"app": {"shortText": {"text": "Chat"}}}},
     {"instanceId": "2", "properties": {"app": {"shortText": {"text": "Mail"}}}},

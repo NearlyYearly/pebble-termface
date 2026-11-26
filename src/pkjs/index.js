@@ -1,17 +1,17 @@
 /*
  * termface - phone side.
  *
- * Temperature, sky, now-playing, notification count, next event and the
- * phone's battery all come from here, because none of them are exposed to a
- * watchface by the C SDK.
+ * Temperature, sky, notification count, next event and the phone's battery
+ * all come from here, because none of them are exposed to a watchface by the
+ * C SDK.
  *
  * Two sources, in order of preference:
  *
- *   1. Pebble app plugins (official app v1.14.0+). Built-in `weather/location`,
- *      `calendar/event`, `phone/phone_state` and, on Android only,
- *      `music/track` and `notifications/notification`. Experimental and off
- *      by default -- see README. Since app 1.16.0.4 only a manifestVersion 2
- *      pbw may subscribe, and only to what its usesPermissions declare.
+ *   1. Pebble app plugins. Built-in `weather/location`, `calendar/event`,
+ *      `phone/phone_state` and, on Android only, `notifications/notification`.
+ *      On for everyone since app 2.0; only a manifestVersion 2 pbw may
+ *      subscribe (app 1.16.0.4+), and only to what its usesPermissions
+ *      declare -- see README.
  *   2. Open-Meteo, for temperature and sky only, when no weather plugin
  *      answers. No API key, no account, and the only thing that leaves the
  *      phone is a coarse lat/lon.
@@ -37,9 +37,7 @@ var LIMITS = {
   TEMP_TXT: 10,
   WX_TEXT: 20,
   CAL_TEXT: 32,
-  CAL_TIME: 12,
-  MUSIC_TITLE: 64,
-  MUSIC_ARTIST: 64
+  CAL_TIME: 12
 };
 
 // Values of the READY key, as the watch sends them.
@@ -329,30 +327,6 @@ function sourceError(request) {
   };
 }
 
-function subscribeMusic() {
-  var req = {
-    category: 'music',
-    item: 'track',
-    properties: ['title', 'artist', 'playing'],
-    onData: function (envelope) {
-      var inst = envelope.instances && envelope.instances[0];
-      if (!inst) {
-        send({ MUSIC_TITLE: '', MUSIC_ARTIST: '', MUSIC_PLAYING: 0 });
-        return;
-      }
-      var p = inst.properties || {};
-      var playing = p.playing && p.playing.boolean ? p.playing.boolean.value : true;
-      send({
-        MUSIC_TITLE: shortText(p.title) || '',
-        MUSIC_ARTIST: shortText(p.artist) || '',
-        MUSIC_PLAYING: playing ? 1 : 0
-      });
-    }
-  };
-  req.onError = sourceError(req);
-  subscribe(req);
-}
-
 function subscribeNotifications() {
   var req = {
     category: 'notifications',
@@ -490,7 +464,6 @@ Pebble.addEventListener('ready', function () {
   console.log('termface: pkjs ready (plugins: ' + pluginsAvailable() + ')');
   applySettings(storedSettings());
   if (pluginsAvailable()) {
-    subscribeMusic();
     subscribeNotifications();
     subscribeCalendar();
     subscribePhone();

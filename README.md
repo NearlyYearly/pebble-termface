@@ -2,45 +2,45 @@
 
 A Linux-terminal styled watchface for the **Pebble Time 2** (`emery`, 200×228, 64 colours).
 
-![page 1](screenshots/emery_page1.png) ![playing](screenshots/emery_music.png)
+![page 1](screenshots/emery_page1.png)
 
 Monospace throughout (DejaVu Sans Mono — the font most Linux terminals ship as
 their default), dotted leaders between label and value, dashed rules as
-separators, and a shell prompt where the now-playing line would be. The text
-fonts carry the full Latin-1 range, so `Björk`, `Für Elise` and a
-`Besprechung mit Müller` render as themselves rather than as boxes.
+separators, and terminal output at the bottom. The text fonts carry the full
+Latin-1 range, so a `Besprechung mit Müller` renders as itself rather than
+with boxes.
 
 ```
- ▭ 78% ♫           ☏ 72  ✉ 3       status bar: battery, alarm bell, page dots,
+ ▭ 78% ⍾ ●○○       ☏ 72  ✉ 3       status bar: battery, alarm bell, page dots,
  18:00                             phone battery, notifications, link
- thu 24 sep                        171×46px clock, bright green; weekday + date
+ thu 24 sep                        179×47px clock, bright green; weekday + date
  ------------------------------
  steps ............... 8421
  hr ..................... 62
  temp ................ 19°C
  ------------------------------
- ♪ Everything In Its               title wraps to two lines, then ellipsises
-   Right Place
-   Radiohead                       idle: `~$ alarm 06:30` (if one is set), `~$ _`
+ up 4 days, 7:12                   time off the charger, as `uptime` prints it
+ 14:00 Team Standup                the next appointment
 ```
 
-The title wraps only as far as it needs to, and the artist line follows
-whatever height the title actually took — so a short title keeps the artist
-tucked directly underneath instead of leaving a gap.
+Up to 1.2.0 the bottom block was a shell prompt: `~$ alarm 06:30` when an
+alarm was due, then `~$ _`, or the track and artist playing on the phone.
+The alarm now shows only as the bell in the status bar, and termface no
+longer shows what is playing.
 
 ## Colours
 
 | Element | Colour |
 |---|---|
 | Clock | green |
-| Date, stat labels | tiffany blue |
+| Date, labels | tiffany blue |
 | Values | white |
 | Leader dots | dark grey |
 | Rules | dark green |
-| Note glyph, notification badge | yellow |
+| Current page dot | green |
+| Notification badge | yellow |
 | Battery at or below the warn / alert threshold (watch and phone) | yellow / red |
 | Weather older than the stale limit | dark grey |
-| Artist | light grey |
 
 Everything is defined as `COL_*` macros at the top of `src/c/main.c`.
 
@@ -72,12 +72,12 @@ docker compose run --rm sdk bash -c \
 
 The emulator's phone side (pypkjs 3, shipped with pebble-tool 5.1) hosts the
 Pebble app's built-in plugin sources, so the face's real `subscribeToSource`
-path runs there. With nothing set, it serves pypkjs's own sample data (a
-`Pebble Song` track, two notifications, a `Design review` event, Palo Alto
-weather). `emu/plugins.json` holds this README's sample data instead; point
-`PYPKJS_PLUGIN_FIXTURES` at it. The file is watched, so editing it while the
-emulator runs updates the face — an empty `"music/track": []` brings back the
-`~$ _` prompt. The health values have their own `emu-*` commands:
+path runs there. With nothing set, it serves pypkjs's own sample data (two
+notifications, a `Design review` event, Palo Alto weather). `emu/plugins.json`
+holds this README's sample data instead; point `PYPKJS_PLUGIN_FIXTURES` at it.
+The file is watched, so editing it while the emulator runs updates the face —
+an empty `"notifications/notification": []` removes the badge. The health
+values have their own `emu-*` commands:
 
 ```bash
 docker compose run --rm -e PYPKJS_PLUGIN_FIXTURES=emu/plugins.json sdk bash -c '
@@ -95,10 +95,12 @@ message keys directly. It wants the numeric key ids from `build/appinfo.json`
 
 ```bash
 pebble send-app-message $E \
-  --string "10001=Für Elise (Bagatelle Nr. 25)" "10002=Björk Guðmundsdóttir" \
-           "10009=Team Standup" "10011=14:00" \
-  --int 10003=1 10004=3 10014=72
+  --string "10006=Team Standup" "10008=14:00" \
+  --int 10001=3 10011=72
 ```
+
+The ids follow the order of `messageKeys`, so they shift whenever a key is
+added or removed; check `appKeys` after such a change.
 
 After adding a message key to `package.json`, run `pebble clean` once; the
 generated `message_keys.auto.h` is otherwise left as it was.
@@ -186,9 +188,8 @@ emulator capture) and `icon_48x48.png` / `icon_80x80.png` / `icon_144x144.png`.
 - **Settings**: Pebble app -> Apps -> termface -> Settings (clock and date
   size, page timeout, weather unit, refresh and stale limits, battery colour
   thresholds) — see [Settings](#settings).
-- **Music and notifications** stay empty until you enable the plugin sources —
-  see [Enabling the plugin sources](#enabling-the-plugin-sources). Temperature
-  works without them.
+- **Permissions**: the Pebble app asks once for the ones the face declares —
+  see [Permissions](#permissions). Declining one only empties its row.
 
 ## Where the data comes from
 
@@ -199,12 +200,12 @@ emulator capture) and `icon_48x48.png` / `icon_80x80.png` / `icon_144x144.png`.
 | Heart rate | `HealthService` (`HealthMetricHeartRateBPM`) | yes | yes |
 | Battery, charging | `BatteryStateService` | yes | yes |
 | Bluetooth `!bt` warning | `ConnectionService` | yes | yes |
-| Next alarm (bell, `~$ alarm`) | `alarm_service_peek_next()` (firmware 4.33+) | yes | yes |
+| Next alarm (bell) | `alarm_service_peek_next()` (firmware 4.33+) | yes | yes |
+| Uptime (time off the charger) | `BatteryStateService`, unplug time in persistent storage | yes | yes |
 | Temperature, sky | phone plugin `weather/location`, else Open-Meteo | no | yes |
 | Sunrise / sunset | computed on the phone from its location | no network | yes |
 | Phone battery | phone plugin `phone/phone_state` | no | yes |
 | Next calendar event | phone plugin `calendar/event` | no | yes |
-| Track + artist | phone plugin `music/track` | no | **no** |
 | Notification count | phone plugin `notifications/notification` | no | **no** |
 
 ### Heart rate cannot be verified in the emulator
@@ -216,8 +217,10 @@ sensor — so it should read on a watch, but that is untested here.
 
 `pebble emu-heart-rate` exists, but the emulator firmware in SDK 4.33.1 still
 has the stub and ignores it (tried: the row stays `--`). PebbleOS turned the
-stub into a QEMU driver on 2026-10-06, so an SDK built after that should make
-the row testable.
+stub into a QEMU driver on 2026-10-06. A trial with SDK 4.44 still read `--`
+six seconds after an injected reading; the face takes the value from
+`health_service_peek_current_value()`, which may only change while the
+firmware is sampling the sensor, so that is not conclusive either way.
 
 Note the developer hardware-information page lists "Heart Rate Monitor: No" for
 Pebble Time 2. The firmware disagrees: `board_obelix.c` includes
@@ -225,24 +228,23 @@ Pebble Time 2. The firmware disagrees: `board_obelix.c` includes
 
 Two more things the emulator cannot show: `pebble emu-bt-connection --connected
 no` does not reach the app's connection handler, so the `!bt` warning stays
-unverified there, and there is no CLI way to set an alarm, so the bell and the
-`~$ alarm` line are verified by reading the code only. Everything else in this
+unverified there, and there is no CLI way to set an alarm, so the bell is
+verified by reading the code only. Everything else in this
 README was captured from the emulator.
 
 ### The important caveat
 
-**PebbleOS does not expose notification count or now-playing metadata to
-watchfaces.** There is no C API for either — see
+**PebbleOS does not expose the notification count to watchfaces.** There is no
+C API for it — see
 [PebbleOS issue #2121](https://github.com/coredevices/PebbleOS/issues/2121),
-still open. Anything that displays them gets them from the phone.
+still open. Anything that displays it gets it from the phone.
 
 `src/pkjs/index.js` tries two sources, in order:
 
-1. **Pebble app plugins** (official app, v1.14.0+; see
-   [Permissions](#permissions) for 1.16.0.4+). The app ships built-in
-   `weather/location`, `calendar/event`, `phone/phone_state` and, on Android,
-   `music/track` and `notifications/notification` sources that a watchface can
-   subscribe to from its PKJS. With the plugins on, the temperature *and* the
+1. **Pebble app plugins** (see [Permissions](#permissions)). The app ships
+   built-in `weather/location`, `calendar/event`, `phone/phone_state` and, on
+   Android, `notifications/notification` sources that a watchface can
+   subscribe to from its PKJS. Through the plugins, the temperature *and* the
    sky row (high/low, condition) come from the app's own weather, and nothing
    on this face talks to any service at all.
 2. **Open-Meteo**, for temperature and sky only, when no weather plugin has
@@ -255,16 +257,16 @@ Sunrise and sunset need neither: they are computed on the phone from the same
 coarse location with the standard sunrise equation (good to a minute or two).
 
 Whatever is unavailable is never sent, and the watch collapses the
-corresponding row — the music lines become a `~$ _` prompt, the notification
-badge disappears, temperature shows `--`.
+corresponding row — the notification badge disappears, temperature shows
+`--`.
 
 ### Phone to watch
 
 All of it travels over one AppMessage queue in `src/pkjs/index.js`:
 
-- **Strings are clipped on the phone** to the watch's buffer sizes (title and
-  artist 63 bytes, event title 31, and so on), on a character boundary, so a
-  podcast episode title can never overflow the inbox and be dropped. The watch
+- **Strings are clipped on the phone** to the watch's buffer sizes (event
+  title 31 bytes, sky 19, and so on), on a character boundary, so a long
+  meeting title can never overflow the inbox and be dropped. The watch
   clips the same way on receipt, so a cut never splits a multi-byte character.
   Emoji are stripped outright: the watch fonts have no glyphs for them.
 - **Only changed values are sent**, and a failed send backs off from 1 s to a
@@ -279,21 +281,15 @@ All of it travels over one AppMessage queue in `src/pkjs/index.js`:
   for the *stale after* setting, both rows turn grey rather than passing off
   yesterday's reading as current.
 
-### Enabling the plugin sources
+### The plugin sources
 
-They are experimental and **off by default**. In the Pebble app:
+Up to Pebble app 1.18 the plugins were experimental and had to be switched on
+under **Settings → Debug → Use experimental plugins**. Since **2.0** they are
+on for everyone and there is no toggle.
 
-**Settings → Debug → Show debug options**, then **Use experimental plugins**.
-
-Two things to know:
-
-- The plugin API is explicitly unstable; Core Devices' own note says it *"will
-  change before plugins are released to everyone"*. If music or notifications
-  stop appearing after an app update, that is the likely cause — the rest of
-  the watchface is unaffected.
-- `music/track` and `notifications/notification` are **Android-only** built-ins.
-  On iOS those two rows will simply never populate; weather, sun, the event and
-  the phone battery still work.
+`notifications/notification` is an **Android-only** built-in. On iOS the badge
+will simply never appear; weather, sun, the event and the phone battery still
+work.
 
 ### Permissions
 
@@ -312,11 +308,19 @@ and the app asks you to approve each one once:
 | `Internet`, `api.open-meteo.com` only | the Open-Meteo fallback |
 | `Calendar` | the next event |
 | `Notifications` | the badge (the app always asks for this one) |
-| `ReadMusic` | track and artist |
 
 The phone battery needs nothing. Any other host is refused by the phone, so
 adding a web request means adding its domain here too; `pebble logs` warns
 in the emulator about any request the phone would refuse.
+
+**Health.** Since app 2.0 the watch can also refuse an app the health data
+(steps, heart rate, distance, calories, active minutes, sleep). That is
+enforced for apps whose binary carries SDK version 5.113 or later; termface's
+says 5.106 (SDK 4.33.1), so its `health` capability keeps it working
+unless you switch on the app's permission enforcement for older apps, in
+which case it gets a health toggle. An SDK new enough to stamp 5.113 refuses
+to build an app that uses health without `"Health"` in `usesPermissions`, so
+that entry goes in with the SDK bump that needs it.
 
 ### About Gadgetbridge
 
@@ -324,8 +328,8 @@ Gadgetbridge **cannot run alongside the official Pebble app** — only one app c
 hold the watch's Bluetooth connection at a time, so Gadgetbridge is a
 replacement for the Pebble app rather than an addition to it.
 
-You don't need it here: the official app is what provides the music and
-notification sources this watchface reads. Gadgetbridge does implement
+You don't need it here: the official app is what provides the plugin sources
+this watchface reads. Gadgetbridge does implement
 PebbleKit, so a companion-app route would be possible there too, but it is not
 what this face is built against.
 
@@ -340,15 +344,30 @@ the default. Three dots in the status bar show which page is up.
 | `(typical)` + today's steps | `w39` + next event time | `dist` (km or miles) |
 | `hr` | next event title, full width | `kcal` (active calories) |
 | `temp` | condition + high/low | `active` (active minutes) |
-| music / `~$ alarm 06:30` + `~$ _` | `sun` (sunrise/sunset) | `sleep` |
+| footer: `up` + next event | `sun` (sunrise/sunset) | `sleep` |
 
 ![page 1](screenshots/emery_page1.png) ![page 2](screenshots/emery_page2.png) ![page 3](screenshots/emery_page3.png)
 
-**Page 1 keeps the music block; pages 2 and 3 drop it** and spend the freed
-~55px on four taller rows in the 20px face (page 1 stays at 18px). Their row
+**Page 1 keeps the footer; pages 2 and 3 drop it** and spend the freed
+~48px on four taller rows in the 20px face (page 1 stays at 18px). Their row
 height is computed at runtime to fill whatever the clock and date leave
 (`rows4_h`, clamped to 17-30px), so a larger clock shrinks the rows rather than
 pushing them off the screen.
+
+### The footer
+
+Page 1 ends with two lines of terminal output. The first is how long the watch
+has been off the charger, printed the way procps `uptime` prints it: `12 min`,
+`7:12`, `1 day, 12 min`, `4 days, 7:12`. The face notes the moment the charger
+comes off and keeps it in persistent storage, so the count survives a restart
+of the face. It reads `--` while the watch is on the charger, and after a fresh
+install until the watch has been charged once, because the firmware does not
+tell an app when it was last charged. If the charger comes off while another
+app is open, the count starts when the face comes back.
+
+The second line is the next appointment, start time first (`14:00 Team
+Standup`, or `all day Quarterl…` for a long all-day title), or `--` when there
+is none. It is the same event page 2 shows.
 
 ### The step row
 
@@ -395,8 +414,8 @@ Two consequences worth knowing:
 Notes on the individual rows:
 
 - **The event** comes from the Pebble app's built-in `calendar/event` source,
-  which needs the `Calendar` permission (declared in `package.json`) and the
-  experimental plugins toggle. The title and the start time travel as separate
+  which needs the `Calendar` permission (declared in `package.json`). The
+  title and the start time travel as separate
   message keys (`CAL_TEXT`, `CAL_TIME`) rather than one string, because a
   locale's start time can itself contain a space ("2:00 PM"). All-day events
   send `all day` as the time.
@@ -440,8 +459,8 @@ built with [Clay](https://github.com/pebble/clay).
 
 | Setting | Options | Default |
 |---|---|---|
-| Clock size | 48 / 56 / 60 / 64 px | 60 |
-| Date size | 18 / 20 / 22 / 24 px | 20 |
+| Clock size | 48 / 56 / 60 / 62 / 64 px | 62 |
+| Date size | 18 / 20 / 22 / 24 / 26 / 28 px | 26 |
 | Back to page 1 after | 5 / 10 / 15 / 30 / 60 s | 15 s |
 | Fahrenheit (Open-Meteo only) | on / off | off (Celsius) |
 | Weather refresh every | 15 / 30 / 60 / 120 min | 30 min |
@@ -457,20 +476,10 @@ unexpected value is ignored rather than applied.
 
 **Changing a size reflows the whole face.** Nothing below the clock is at a
 fixed pixel position: the clock and date are measured at runtime and every row
-beneath them is laid out from those measurements. The media block takes
-whatever vertical space is left and decides from it how many lines the track
-title may use, always reserving one line for the artist.
+beneath them is laid out from those measurements; the footer sits in
+whatever is left, and the four rows of pages 2 and 3 grow or shrink to fill it.
 
-So the sizes trade off against the track title:
-
-| Clock / date | Title lines |
-|---|---|
-| 48 / 18 | 2 (room to spare) |
-| 60 / 20 (default) | 2 |
-| 64 / 24 | 1, ellipsised |
-
-`screenshots/variants/` has the two extremes side by side. Sizes are stored on
-the watch, so they survive a restart and a phone disconnect.
+`screenshots/variants/` has the two extremes side by side.
 
 ## Tweaking
 
@@ -497,19 +506,21 @@ scale the `Y_*` constants.
 
 ## Layout verification
 
-Measured from emulator screenshots at the default 60/20:
+Measured from emulator screenshots at the default 62/26:
 
 | Element | y | height |
 |---|---|---|
 | Status bar glyphs | 4–14 | 11px |
-| Clock digits | 23–68 | 46px (170px wide) |
-| Date | 79–97 | 19px |
-| Stat rows | 112–172 | 3 × 22px |
-| Title line 1 / line 2 | 180–211 | 2 × 17px |
-| Artist | 213–224 | 12px |
+| Clock digits | 26–72 | 47px (179px wide) |
+| Date | 82–101 | 20px |
+| Stat rows | 115–175 | 3 × 22px |
+| Footer, `up` line | 187–201 | 15px |
+| Footer, event line | 204–218 | 15px |
 
-Nothing clips at any setting. Worst-case bottom margin is 14px at 64/24, 21px
-at 48/18, and 3px at the default with a two-line title.
+Nothing clips at any setting. The footer is always two 17px lines, and it
+sets the size limits: the last lit row is 218 of 227 at the default and 222
+at 64/28, the tallest setting. The clock stops at 64 for width: `00:00` at 66px touches
+both screen edges, and at 68px it wraps.
 
 ### Timeline Quick View
 
@@ -517,7 +528,7 @@ The layout is computed against the **unobstructed** height
 (`layer_get_unobstructed_bounds()`), and recomputed from the
 `UnobstructedAreaService` when Timeline Quick View slides in or out. While the
 overlay is up, the stat rows tighten if they must and the second rule and the
-media block drop out rather than drawing underneath it; pages 2 and 3 shrink
+footer drop out rather than drawing underneath it; pages 2 and 3 shrink
 their four rows to fit. `screenshots/variants/quickview.png` shows page 1 with
 the overlay (the emulator draws it as a plain block).
 

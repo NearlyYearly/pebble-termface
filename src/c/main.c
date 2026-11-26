@@ -22,20 +22,21 @@
 #define GAP_RULE1    3    // date to the first rule
 #define GAP_STATS    5    // rule to the first stat row
 #define GAP_RULE2    2    // last stat row to the second rule
-#define GAP_MEDIA    3    // rule to the media block
+#define GAP_FOOTER   3    // rule to the footer
 
 // The stat block occupies a fixed band whatever the page, so the rule and the
-// media block below it never move when paging. A 3-item page uses tall rows,
+// footer below it never move when paging. A 3-item page uses tall rows,
 // a 4-item page uses tighter rows in the smaller face.
 #define STATS_BAND    68
 #define H_STATROW     22
 #define H_STATROW_SM  17
-#define H_MEDIALN     17
+#define H_FOOTLN      17
 
 // Selectable sizes, smallest first. Index 0 is never a valid stored value,
-// so the defaults below are used until settings arrive.
-#define TIME_SIZE_DEFAULT 60
-#define DATE_SIZE_DEFAULT 20
+// so the defaults below are used until settings arrive. 64 is the widest
+// clock that fits: "00:00" at 66 touches both screen edges, at 68 it wraps.
+#define TIME_SIZE_DEFAULT 62
+#define DATE_SIZE_DEFAULT 26
 
 // Tunables. These are only the defaults: the live values come from the
 // settings page (src/pkjs/config.js) and are persisted on the watch.
@@ -45,8 +46,8 @@
 #define BATT_WARN_DEFAULT        30
 #define BATT_ALERT_DEFAULT       15
 
-// The next alarm is shown once it is less than a day away: "the one that
-// wakes me", not next Monday's.
+// The status bar's bell shows once the next alarm is less than a day away:
+// "the one that wakes me", not next Monday's.
 #define ALARM_HORIZON_S (24 * 60 * 60)
 
 // Values of the READY key the watch sends to the phone.
@@ -54,7 +55,8 @@
 #define READY_RESEND  2   // the watch (re)started: push everything you have
 
 // AppMessage inbox. Worst case is every data key in one message with the
-// strings at their buffer limits: about 300 bytes plus dictionary overhead.
+// strings at their buffer limits: about 150 bytes including dictionary
+// overhead, or a full settings page from Clay, which is smaller.
 #define INBOX_SIZE  512
 #define OUTBOX_SIZE  64
 
@@ -66,13 +68,12 @@ typedef struct {
   int rows3_h;            // page 1 row height
   int rows4_h;            // pages 2-3 row height
   int rule2;
-  int media_y;
-  int media_title_lines;
-  bool media_fits;        // false while a system overlay covers the bottom
+  int footer_y;
+  bool footer_fits;       // false while a system overlay covers the bottom
 } Layout;
 
 // ---------------------------------------------------------------- palette ---
-// "Multi-colour shell": green prompt, cyan labels, white values, warning hues.
+// "Multi-colour shell": green clock, cyan labels, white values, warning hues.
 #define COL_BG          GColorBlack
 #define COL_TIME        GColorGreen
 #define COL_DATE        GColorTiffanyBlue
@@ -80,9 +81,8 @@ typedef struct {
 #define COL_VALUE       GColorWhite
 #define COL_LEADER      GColorDarkGray
 #define COL_RULE        GColorDarkGreen
-#define COL_PROMPT      GColorGreen
-#define COL_NOTE        GColorYellow
-#define COL_ARTIST      GColorLightGray
+#define COL_PAGE_DOT    GColorGreen
+#define COL_NOTE        GColorYellow     // notification badge
 #define COL_WARN        GColorYellow
 #define COL_ALERT       GColorRed
 #define COL_STALE       GColorDarkGray   // weather older than the stale limit
@@ -92,9 +92,9 @@ static Window     *s_window;
 static Layer      *s_canvas;
 
 static GFont s_f_status;   // 15 regular, fixed
-static GFont s_f_media;    // 16 regular, fixed
+static GFont s_f_footer;   // 16 regular, fixed
 static GFont s_f_stat;     // 18 regular, fixed
-static GFont s_f_stat_lg;  // 20 regular, the media-free pages
+static GFont s_f_stat_lg;  // 20 regular, the footer-free pages
 static GFont s_f_date;     // configurable
 static GFont s_f_time;     // configurable
 
@@ -119,7 +119,7 @@ static int s_batt_alert      = BATT_ALERT_DEFAULT;
 // Monospace advance width per font, measured once at load.
 static int s_adv_status;
 static int s_adv_stat;
-static int s_adv_media;
+static int s_adv_footer;
 static int s_adv_stat_lg;
 
 static char s_time_buf[8]  = "--:--";
@@ -133,15 +133,13 @@ static char   s_wx_buf[20]     = "";
 static time_t s_wx_at          = 0;    // when temp/sky last arrived
 static int    s_sunrise        = -1;   // minutes after local midnight
 static int    s_sunset         = -1;
-static char   s_title_buf[64]  = "";
-static char   s_artist_buf[64] = "";
-static bool   s_music_playing  = false;
 static int    s_notif_count    = 0;
 static int    s_phone_batt     = -1;   // percent, -1 == unknown
 
 static BatteryChargeState s_batt;
 static bool   s_connected = true;
 static time_t s_next_alarm = 0;        // 0 == none within the horizon
+static time_t s_unplugged_at = 0;      // charger last came off; 0 == on it, or never seen
 static int    s_mins_since_wx_request = 0;
 
 #define PERSIST_TEMP         1
@@ -156,6 +154,7 @@ static int    s_mins_since_wx_request = 0;
 #define PERSIST_WX_STALE    10
 #define PERSIST_BATT_WARN   11
 #define PERSIST_BATT_ALERT  12
+#define PERSIST_UNPLUGGED   13
 
 // ------------------------------------------------------------------ utf-8 ---
 
@@ -191,26 +190,29 @@ static uint32_t time_font_resource(int size) {
   switch (size) {
     case 48: return RESOURCE_ID_FONT_TERM_BOLD_48;
     case 56: return RESOURCE_ID_FONT_TERM_BOLD_56;
+    case 60: return RESOURCE_ID_FONT_TERM_BOLD_60;
     case 64: return RESOURCE_ID_FONT_TERM_BOLD_64;
-    default: return RESOURCE_ID_FONT_TERM_BOLD_60;
+    default: return RESOURCE_ID_FONT_TERM_BOLD_62;
   }
 }
 
 static uint32_t date_font_resource(int size) {
   switch (size) {
     case 18: return RESOURCE_ID_FONT_TERM_DATE_18;
+    case 20: return RESOURCE_ID_FONT_TERM_DATE_20;
     case 22: return RESOURCE_ID_FONT_TERM_DATE_22;
     case 24: return RESOURCE_ID_FONT_TERM_DATE_24;
-    default: return RESOURCE_ID_FONT_TERM_DATE_20;
+    case 28: return RESOURCE_ID_FONT_TERM_DATE_28;
+    default: return RESOURCE_ID_FONT_TERM_DATE_26;
   }
 }
 
 static bool valid_time_size(int v) {
-  return v == 48 || v == 56 || v == 60 || v == 64;
+  return v == 48 || v == 56 || v == 60 || v == 62 || v == 64;
 }
 
 static bool valid_date_size(int v) {
-  return v == 18 || v == 20 || v == 22 || v == 24;
+  return v == 18 || v == 20 || v == 22 || v == 24 || v == 26 || v == 28;
 }
 
 // The option lists live in src/pkjs/config.js; these are the bounds the
@@ -287,23 +289,22 @@ static int measure_h(const char *sample, GFont font) {
 /*
  * Lay the face out from the top down. The clock and date are measured rather
  * than assumed, so every row below them lands correctly whatever sizes are
- * configured. The media block takes whatever is left, and decides how many
- * lines the title may use from that.
+ * configured. The footer sits in whatever is left.
  *
  * `h` is the unobstructed height: while Timeline Quick View is up it shrinks,
- * the rows tighten, and the media block drops out rather than drawing under
+ * the rows tighten, and the footer drops out rather than drawing under
  * the overlay.
  */
 static void compute_layout(int h) {
   s_L.time_h = measure_h("00:00", s_f_time);
   s_L.date_h = measure_h("wed 00 sep", s_f_date);
 
-  s_L.time_y  = Y_STATUS + TOP_GAP;
-  s_L.date_y  = s_L.time_y + s_L.time_h + GAP_DATE;
-  s_L.rule1   = s_L.date_y + s_L.date_h + GAP_RULE1;
-  s_L.stats_y = s_L.rule1 + GAP_STATS;
-  s_L.rule2   = s_L.stats_y + STATS_BAND + GAP_RULE2;
-  s_L.media_y = s_L.rule2 + GAP_MEDIA;
+  s_L.time_y   = Y_STATUS + TOP_GAP;
+  s_L.date_y   = s_L.time_y + s_L.time_h + GAP_DATE;
+  s_L.rule1    = s_L.date_y + s_L.date_h + GAP_RULE1;
+  s_L.stats_y  = s_L.rule1 + GAP_STATS;
+  s_L.rule2    = s_L.stats_y + STATS_BAND + GAP_RULE2;
+  s_L.footer_y = s_L.rule2 + GAP_FOOTER;
 
   // Page 1 keeps its tall rows unless an overlay leaves no room for them.
   s_L.rows3_h = H_STATROW;
@@ -314,7 +315,7 @@ static void compute_layout(int h) {
     }
   }
 
-  // Pages without the media block give their four rows everything left.
+  // Pages without the footer give their four rows everything left.
   s_L.rows4_h = (h - s_L.stats_y - 4) / 4;
   if (s_L.rows4_h > 30) {
     s_L.rows4_h = 30;
@@ -322,26 +323,17 @@ static void compute_layout(int h) {
     s_L.rows4_h = H_STATROW_SM;
   }
 
-  // The media block needs at least a title line and an artist line.
-  s_L.media_fits = (h - s_L.media_y) >= 2 * H_MEDIALN;
-
-  // One line is always reserved for the artist.
-  int lines = ((h - s_L.media_y) / H_MEDIALN) - 1;
-  if (lines < 1) {
-    lines = 1;
-  } else if (lines > 3) {
-    lines = 3;
-  }
-  s_L.media_title_lines = lines;
+  // The footer is drawn whole or not at all.
+  s_L.footer_fits = (h - s_L.footer_y) >= 2 * H_FOOTLN;
 
   APP_LOG(APP_LOG_LEVEL_DEBUG,
-          "layout: h %d time %d(h%d) date %d(h%d) rule1 %d stats %d media %d(%s) rows4 %d",
+          "layout: h %d time %d(h%d) date %d(h%d) rule1 %d stats %d footer %d(%s) rows4 %d",
           h, s_L.time_y, s_L.time_h, s_L.date_y, s_L.date_h,
-          s_L.rule1, s_L.stats_y, s_L.media_y, s_L.media_fits ? "on" : "off", s_L.rows4_h);
+          s_L.rule1, s_L.stats_y, s_L.footer_y, s_L.footer_fits ? "on" : "off", s_L.rows4_h);
   APP_LOG(APP_LOG_LEVEL_DEBUG, "adv: f18=%d (%d cols) f20=%d (%d cols) f16=%d (%d cols)",
           s_adv_stat,    s_adv_stat    ? (200 - 2 * PAD) / s_adv_stat    : 0,
           s_adv_stat_lg, s_adv_stat_lg ? (200 - 2 * PAD) / s_adv_stat_lg : 0,
-          s_adv_media,   s_adv_media   ? (200 - 2 * PAD) / s_adv_media   : 0);
+          s_adv_footer,  s_adv_footer  ? (200 - 2 * PAD) / s_adv_footer  : 0);
 }
 
 static void relayout(void) {
@@ -603,7 +595,7 @@ static void draw_page_dots(GContext *ctx, int w) {
   for (int i = 0; i < PAGE_COUNT; i++) {
     const GPoint at = GPoint(x0 + i * gap, y);
     if (i == s_page) {
-      graphics_context_set_fill_color(ctx, COL_PROMPT);
+      graphics_context_set_fill_color(ctx, COL_PAGE_DOT);
       graphics_fill_circle(ctx, at, 3);
     } else {
       graphics_context_set_stroke_color(ctx, COL_LEADER);
@@ -611,16 +603,6 @@ static void draw_page_dots(GContext *ctx, int w) {
       graphics_draw_circle(ctx, at, 3);
     }
   }
-}
-
-// Eighth note: head, stem, flag.
-static void draw_note(GContext *ctx, GPoint at, GColor color) {
-  graphics_context_set_fill_color(ctx, color);
-  graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_fill_circle(ctx, GPoint(at.x + 2, at.y + 11), 3);
-  graphics_draw_line(ctx, GPoint(at.x + 5, at.y + 11), GPoint(at.x + 5, at.y + 1));
-  graphics_draw_line(ctx, GPoint(at.x + 5, at.y + 1), GPoint(at.x + 9, at.y + 4));
 }
 
 // A plain full-width line with no label or leader, so the text gets every
@@ -739,74 +721,63 @@ static void draw_status_bar(GContext *ctx, int w) {
   }
 }
 
-// The idle shell: a prompt, preceded by the pending alarm as if it were a
-// scheduled job.
-static void draw_idle_prompt(GContext *ctx, int w) {
-  const int usable = w - 2 * PAD;
-  int y = s_L.media_y;
-
-  if (s_next_alarm) {
-    struct tm *at = localtime(&s_next_alarm);
-    char hm[8];
-    fmt_hm(hm, sizeof(hm), at->tm_hour * 60 + at->tm_min, clock_is_24h_style());
-    char cmd[16];
-    snprintf(cmd, sizeof(cmd), "alarm %s", hm);
-
-    graphics_context_set_text_color(ctx, COL_PROMPT);
-    graphics_draw_text(ctx, "~$", s_f_media, GRect(PAD, y, usable, H_MEDIALN),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    graphics_context_set_text_color(ctx, COL_VALUE);
-    graphics_draw_text(ctx, cmd, s_f_media,
-                       GRect(PAD + 3 * s_adv_media, y, usable - 3 * s_adv_media, H_MEDIALN),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    y += H_MEDIALN;
+// Time off the charger in the shape procps `uptime` prints it: "4 days, 7:12",
+// "1 day, 12 min", "7:12", "12 min". "--" while charging or before the face
+// has seen the charger once.
+static void fmt_uptime(char *buf, size_t n) {
+  if (s_batt.is_plugged || s_unplugged_at == 0) {
+    snprintf(buf, n, "--");
+    return;
   }
+  int mins = (int)((time(NULL) - s_unplugged_at) / 60);
+  if (mins < 0) {
+    mins = 0;
+  }
+  const int days  = mins / (24 * 60);
+  const int hours = (mins / 60) % 24;
+  mins %= 60;
 
-  graphics_context_set_text_color(ctx, COL_PROMPT);
-  graphics_draw_text(ctx, "~$ _", s_f_media, GRect(PAD, y, usable, H_MEDIALN),
+  char hm[16];
+  if (hours > 0) {
+    snprintf(hm, sizeof(hm), "%d:%02d", hours, mins);
+  } else {
+    snprintf(hm, sizeof(hm), "%d min", mins);
+  }
+  if (days > 0) {
+    snprintf(buf, n, "%d day%s, %s", days, days == 1 ? "" : "s", hm);
+  } else {
+    snprintf(buf, n, "%s", hm);
+  }
+}
+
+// One footer line: a cyan label, then the value in white from the next column.
+static void draw_footer_line(GContext *ctx, int y, int usable, const char *label,
+                             const char *value) {
+  int col = 0;
+  if (label[0]) {
+    graphics_context_set_text_color(ctx, COL_LABEL);
+    graphics_draw_text(ctx, label, s_f_footer, GRect(PAD, y, usable, H_FOOTLN),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    col = utf8_len(label) + 1;
+  }
+  const int x = col * s_adv_footer;
+  graphics_context_set_text_color(ctx, COL_VALUE);
+  graphics_draw_text(ctx, value, s_f_footer, GRect(PAD + x, y, usable - x, H_FOOTLN),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
-static void draw_media(GContext *ctx, int w) {
-  if (s_title_buf[0] == '\0') {
-    draw_idle_prompt(ctx, w);
-    return;
-  }
+// The footer reads like the bottom of a terminal: what `uptime` printed, then
+// the next appointment, start time first.
+static void draw_footer(GContext *ctx, int w) {
+  const int usable = w - 2 * PAD;
 
-  draw_note(ctx, GPoint(PAD, s_L.media_y + 2),
-            s_music_playing ? COL_NOTE : COL_LEADER);
+  char up[32];
+  fmt_uptime(up, sizeof(up));
+  draw_footer_line(ctx, s_L.footer_y, usable, "up", up);
 
-  const int text_x = PAD + 14;
-  const int text_w = w - text_x - PAD;
-  const int title_box_h = s_L.media_title_lines * H_MEDIALN;
-
-  // TrailingEllipsis wraps inside the box and only ellipsises what still does
-  // not fit, so measuring the result tells us where the artist line begins.
-  int title_h = H_MEDIALN;
-  if (s_L.media_title_lines > 1) {
-    const GSize ts = graphics_text_layout_get_content_size(
-        s_title_buf, s_f_media, GRect(0, 0, text_w, title_box_h),
-        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-    title_h = ts.h;
-    if (title_h > title_box_h) {
-      title_h = title_box_h;
-    }
-    if (title_h < H_MEDIALN) {
-      title_h = H_MEDIALN;
-    }
-  }
-
-  graphics_context_set_text_color(ctx, COL_VALUE);
-  graphics_draw_text(ctx, s_title_buf, s_f_media,
-                     GRect(text_x, s_L.media_y, text_w, title_box_h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-  if (s_artist_buf[0] != '\0') {
-    graphics_context_set_text_color(ctx, COL_ARTIST);
-    graphics_draw_text(ctx, s_artist_buf, s_f_media,
-                       GRect(text_x, s_L.media_y + title_h, text_w, H_MEDIALN),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  }
+  draw_footer_line(ctx, s_L.footer_y + H_FOOTLN, usable,
+                   s_cal_buf[0] ? s_cal_time : "",
+                   s_cal_buf[0] ? s_cal_buf : "--");
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -890,12 +861,12 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     draw_stat_row(ctx, s_L.stats_y + 3 * rh, w, s_f_stat_lg, s_adv_stat_lg, rh, "sleep",  v4, COL_VALUE);
   }
 
-  // Pages 2 and 3 drop the music block entirely and spend the space on
-  // bigger rows, so the closing rule goes with it. So does an overlay that
-  // leaves no room for it.
-  if (s_page == 0 && s_L.media_fits) {
+  // Pages 2 and 3 drop the footer entirely and spend the space on bigger
+  // rows, so the closing rule goes with it. So does an overlay that leaves
+  // no room for it.
+  if (s_page == 0 && s_L.footer_fits) {
     draw_rule(ctx, s_L.rule2, w);
-    draw_media(ctx, w);
+    draw_footer(ctx, w);
   }
 }
 
@@ -975,8 +946,27 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
   layer_mark_dirty(s_canvas);
 }
 
+/*
+ * The uptime counts from the moment the charger comes off. The stored value
+ * is 0 while the watch is on the charger, so the flash is written once per
+ * plug and once per unplug, not on every battery event. If the charger came
+ * off while the face was not running, the count starts when the face does.
+ */
+static void track_charger(bool plugged) {
+  if (plugged) {
+    if (s_unplugged_at != 0 || !persist_exists(PERSIST_UNPLUGGED)) {
+      s_unplugged_at = 0;
+      persist_write_int(PERSIST_UNPLUGGED, 0);
+    }
+  } else if (s_unplugged_at == 0 && persist_exists(PERSIST_UNPLUGGED)) {
+    s_unplugged_at = time(NULL);
+    persist_write_int(PERSIST_UNPLUGGED, (int32_t)s_unplugged_at);
+  }
+}
+
 static void battery_handler(BatteryChargeState state) {
   s_batt = state;
+  track_charger(state.is_plugged);
   layer_mark_dirty(s_canvas);
 }
 
@@ -1046,15 +1036,6 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if ((t = dict_find(iter, MESSAGE_KEY_CAL_TIME))) {
     copy_tuple_string(t, s_cal_time, sizeof(s_cal_time));
   }
-  if ((t = dict_find(iter, MESSAGE_KEY_MUSIC_TITLE))) {
-    copy_tuple_string(t, s_title_buf, sizeof(s_title_buf));
-  }
-  if ((t = dict_find(iter, MESSAGE_KEY_MUSIC_ARTIST))) {
-    copy_tuple_string(t, s_artist_buf, sizeof(s_artist_buf));
-  }
-  if ((t = dict_find(iter, MESSAGE_KEY_MUSIC_PLAYING))) {
-    s_music_playing = t->value->int32 != 0;
-  }
   if ((t = dict_find(iter, MESSAGE_KEY_NOTIF_COUNT))) {
     s_notif_count = (int)t->value->int32;
   }
@@ -1112,13 +1093,13 @@ static void main_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
 
   s_f_status  = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_15));
-  s_f_media   = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_16));
+  s_f_footer  = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_16));
   s_f_stat    = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_18));
   s_f_stat_lg = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TERM_20));
   apply_fonts();
 
   s_adv_status  = measure_adv(s_f_status);
-  s_adv_media   = measure_adv(s_f_media);
+  s_adv_footer  = measure_adv(s_f_footer);
   s_adv_stat    = measure_adv(s_f_stat);
   s_adv_stat_lg = measure_adv(s_f_stat_lg);
 
@@ -1132,7 +1113,7 @@ static void main_window_load(Window *window) {
 static void main_window_unload(Window *window) {
   layer_destroy(s_canvas);
   fonts_unload_custom_font(s_f_status);
-  fonts_unload_custom_font(s_f_media);
+  fonts_unload_custom_font(s_f_footer);
   fonts_unload_custom_font(s_f_stat);
   fonts_unload_custom_font(s_f_stat_lg);
   fonts_unload_custom_font(s_f_date);
@@ -1155,6 +1136,9 @@ static void load_persisted(void) {
     s_sunrise = persist_read_int(PERSIST_SUN_RISE);
     s_sunset  = persist_read_int(PERSIST_SUN_SET);
   }
+  if (persist_exists(PERSIST_UNPLUGGED)) {
+    s_unplugged_at = (time_t)persist_read_int(PERSIST_UNPLUGGED);
+  }
 
   load_int_setting(PERSIST_TIME_SIZE,   &s_time_size,       valid_time_size);
   load_int_setting(PERSIST_DATE_SIZE,   &s_date_size,       valid_date_size);
@@ -1170,6 +1154,7 @@ static void init(void) {
 
   s_batt      = battery_state_service_peek();
   s_connected = connection_service_peek_pebble_app_connection();
+  track_charger(s_batt.is_plugged);
 
   s_window = window_create();
   window_set_background_color(s_window, COL_BG);
