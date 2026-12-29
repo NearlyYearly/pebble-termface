@@ -1,7 +1,7 @@
 {
   "name": "termface",
   "author": "mika",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -52,12 +52,14 @@
       "CAL_TIME",
       "SUN_RISE",
       "SUN_SET",
-      "PHONE_BATT",
       "CFG_PAGE_REVERT",
       "CFG_WX_INTERVAL",
       "CFG_WX_STALE",
       "CFG_BATT_WARN",
-      "CFG_BATT_ALERT"
+      "CFG_BATT_ALERT",
+      "CFG_HIGH_ACCURACY",
+      "CFG_POS_MAX_AGE",
+      "POS_STALE"
     ],
     "resources": {
       "media": [

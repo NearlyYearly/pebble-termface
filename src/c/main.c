@@ -128,7 +128,7 @@ static time_t s_wx_at          = 0;    // when temp/sky last arrived
 static int    s_sunrise        = -1;   // minutes after local midnight
 static int    s_sunset         = -1;
 static int    s_notif_count    = 0;
-static int    s_phone_batt     = -1;   // percent, -1 == unknown
+static int    s_pos_stale      = 0;    // POS_STALE_* bits
 
 static BatteryChargeState s_batt;
 static bool   s_connected = true;
@@ -148,6 +148,12 @@ static int    s_mins_since_wx_request = 0;
 #define PERSIST_BATT_WARN   11
 #define PERSIST_BATT_ALERT  12
 #define PERSIST_UNPLUGGED   13
+#define PERSIST_POS_STALE   14
+
+// Bits of the POS_STALE key: rows the phone filled from a remembered position
+// instead of a current fix. Keep in step with src/pkjs/index.js.
+#define POS_STALE_SUN       1
+#define POS_STALE_WEATHER   2
 
 // ------------------------------------------------------------------ utf-8 ---
 
@@ -472,10 +478,12 @@ static int typical_steps(void) {
 #endif
 }
 
-// Weather rows older than the configured limit are drawn dimmed. A value with
-// no timestamp (persisted by an older build) counts as stale.
+// Weather rows older than the configured limit are drawn dimmed, and so are
+// rows fetched for a remembered position. A value with no timestamp
+// (persisted by an older build) counts as stale.
 static bool weather_stale(void) {
-  return s_wx_at == 0 || (time(NULL) - s_wx_at) > (time_t)s_wx_stale_h * 3600;
+  return s_wx_at == 0 || (s_pos_stale & POS_STALE_WEATHER) ||
+         (time(NULL) - s_wx_at) > (time_t)s_wx_stale_h * 3600;
 }
 
 /*
@@ -536,8 +544,6 @@ static void draw_rule(GContext *ctx, int y, int w) {
 #define BATT_H      12
 #define ENV_W       16
 #define ENV_H       12
-#define PHONE_W      8
-#define PHONE_H     13
 #define DOT_R        4
 #define DOT_GAP     11    // centre to centre
 #define DOT_R_SM     3    // when the status bar is crowded
@@ -573,20 +579,11 @@ static void draw_envelope(GContext *ctx, GPoint at, GColor color) {
   graphics_draw_line(ctx, GPoint(at.x + ENV_W - 1, at.y), GPoint(at.x + ENV_W / 2, at.y + ENV_H / 2));
 }
 
-// Phone glyph: the phone's own battery sits next to it.
-static void draw_phone(GContext *ctx, GPoint at, GColor color) {
-  graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_round_rect(ctx, GRect(at.x, at.y, PHONE_W, PHONE_H), 1);
-  graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(at.x + PHONE_W / 2 - 1, at.y + PHONE_H - 3, 2, 1), 0, GCornerNone);
-}
-
 // Page indicator: one dot per stat page, filled for the current one, placed
 // in the free space between `left` and `right`. The dots stay centred on the
-// screen unless the right-hand side comes too close (a phone at 100); then
-// they centre in the free space, and shrink if it is still too narrow (and
-// 10+ notifications on top).
+// screen unless the right-hand side comes too close (the link-down warning
+// next to 10+ notifications); then they centre in the free space, and shrink
+// if it is still too narrow.
 static void draw_page_dots(GContext *ctx, int w, int left, int right) {
   int r = DOT_R, gap = DOT_GAP;
   int half = ((PAGE_COUNT - 1) * gap) / 2 + r;
@@ -689,7 +686,7 @@ static void draw_status_bar(GContext *ctx, int w) {
   const int left = pct_x + utf8_len(pct) * s_adv_small;
 
   // Right-hand side, built from the edge inwards: notification badge, then
-  // either the link-down warning or the phone's battery.
+  // the link-down warning.
   int right = w - PAD;
 
   if (s_notif_count > 0) {
@@ -712,26 +709,13 @@ static void draw_status_bar(GContext *ctx, int w) {
                        GRect(right - bw - BOX_SLACK, Y_STATUS - 2, bw + BOX_SLACK, H_STATUS),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     right -= bw;
-  } else if (s_phone_batt >= 0) {
-    // The phone's reading is only trustworthy while the link is up.
-    char pb[5];
-    snprintf(pb, sizeof(pb), "%d", s_phone_batt > 100 ? 100 : s_phone_batt);
-    const int pw = utf8_len(pb) * s_adv_small;
-    graphics_context_set_text_color(ctx, batt_color(s_phone_batt));
-    graphics_draw_text(ctx, pb, s_f_small,
-                       GRect(right - pw - BOX_SLACK, Y_STATUS - 2, pw + BOX_SLACK, H_STATUS),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-    right -= pw + 3;
-    draw_phone(ctx, GPoint(right - PHONE_W, ICON_Y - 1), COL_LEADER);
-    right -= PHONE_W;
   }
 
   draw_page_dots(ctx, w, left, right);
 }
 
 // Time off the charger in the shape procps `uptime` prints it: "4 days, 7:12",
-// "1 day, 12 min", "7:12", "12 min". "--" while charging or before the face
-// has seen the charger once.
+// "1 day, 12 min", "7:12", "12 min". "--" while charging.
 static void fmt_uptime(char *buf, size_t n) {
   if (s_batt.is_plugged || s_unplugged_at == 0) {
     snprintf(buf, n, "--");
@@ -855,7 +839,8 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     draw_full_row(ctx, s_L.stats_y + rh, w, s_f_stat_lg, rh,
                   s_cal_buf[0] ? s_cal_buf : "--", COL_VALUE);
     draw_stat_row(ctx, s_L.stats_y + 2 * rh, w, s_f_stat_lg, s_adv_stat_lg, rh, wx_lbl, wx_val, wx_color);
-    draw_stat_row(ctx, s_L.stats_y + 3 * rh, w, s_f_stat_lg, s_adv_stat_lg, rh, "sun", v4, COL_VALUE);
+    draw_stat_row(ctx, s_L.stats_y + 3 * rh, w, s_f_stat_lg, s_adv_stat_lg, rh, "sun", v4,
+                  (s_pos_stale & POS_STALE_SUN) ? COL_STALE : COL_VALUE);
   } else {
     // Page 3: the day's activity.
     const int rh = s_L.rows4_h;
@@ -948,7 +933,8 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
  * The uptime counts from the moment the charger comes off. The stored value
  * is 0 while the watch is on the charger, so the flash is written once per
  * plug and once per unplug, not on every battery event. If the charger came
- * off while the face was not running, the count starts when the face does.
+ * off while the face was not running, or the face has never seen the charger
+ * at all, the count starts when the face does.
  */
 static void track_charger(bool plugged) {
   if (plugged) {
@@ -956,7 +942,7 @@ static void track_charger(bool plugged) {
       s_unplugged_at = 0;
       persist_write_int(PERSIST_UNPLUGGED, 0);
     }
-  } else if (s_unplugged_at == 0 && persist_exists(PERSIST_UNPLUGGED)) {
+  } else if (s_unplugged_at == 0) {
     s_unplugged_at = time(NULL);
     persist_write_int(PERSIST_UNPLUGGED, (int32_t)s_unplugged_at);
   }
@@ -1020,6 +1006,10 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     s_wx_at = time(NULL);
     persist_write_int(PERSIST_WX_AT, (int)s_wx_at);
   }
+  if ((t = dict_find(iter, MESSAGE_KEY_POS_STALE))) {
+    s_pos_stale = (int)t->value->int32;
+    persist_write_int(PERSIST_POS_STALE, s_pos_stale);
+  }
   if ((t = dict_find(iter, MESSAGE_KEY_SUN_RISE))) {
     s_sunrise = (int)t->value->int32;
     persist_write_int(PERSIST_SUN_RISE, s_sunrise);
@@ -1036,9 +1026,6 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   }
   if ((t = dict_find(iter, MESSAGE_KEY_NOTIF_COUNT))) {
     s_notif_count = (int)t->value->int32;
-  }
-  if ((t = dict_find(iter, MESSAGE_KEY_PHONE_BATT))) {
-    s_phone_batt = (int)t->value->int32;
   }
 
   // Settings. Clay sends the whole page at once.
@@ -1130,6 +1117,9 @@ static void load_persisted(void) {
   if (persist_exists(PERSIST_SUN_RISE) && persist_exists(PERSIST_SUN_SET)) {
     s_sunrise = persist_read_int(PERSIST_SUN_RISE);
     s_sunset  = persist_read_int(PERSIST_SUN_SET);
+  }
+  if (persist_exists(PERSIST_POS_STALE)) {
+    s_pos_stale = persist_read_int(PERSIST_POS_STALE);
   }
   if (persist_exists(PERSIST_UNPLUGGED)) {
     s_unplugged_at = (time_t)persist_read_int(PERSIST_UNPLUGGED);

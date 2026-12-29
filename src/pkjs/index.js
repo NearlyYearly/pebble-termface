@@ -1,14 +1,13 @@
 /*
  * termface - phone side.
  *
- * Temperature, sky, notification count, next event and the phone's battery
- * all come from here, because none of them are exposed to a watchface by the
- * C SDK.
+ * Temperature, sky, notification count and next event all come from here,
+ * because none of them are exposed to a watchface by the C SDK.
  *
  * Two sources, in order of preference:
  *
- *   1. Pebble app plugins. Built-in `weather/location`, `calendar/event`,
- *      `phone/phone_state` and, on Android only, `notifications/notification`.
+ *   1. Pebble app plugins. Built-in `weather/location`, `calendar/event`
+ *      and, on Android only, `notifications/notification`.
  *      On for everyone since app 2.0; only a manifestVersion 2 pbw may
  *      subscribe (app 1.16.0.4+), and only to what its usesPermissions
  *      declare -- see README.
@@ -50,6 +49,10 @@ var RETRY_MAX_MS = 60 * 1000;
 // Overridden by the settings page; see src/pkjs/config.js.
 var settings = {
   fahrenheit: false,
+  highAccuracy: false,
+  // How long a remembered position may stand in for a fix: 0 == no limit,
+  // negative == never.
+  posMaxAgeMs: 7 * 24 * 60 * 60 * 1000,
   intervalMs: 30 * 60 * 1000
 };
 
@@ -68,6 +71,12 @@ function applySettings(s) {
   }
   var f = s.CFG_FAHRENHEIT;
   settings.fahrenheit = (f === true || f === 1 || f === 'true');
+  var h = s.CFG_HIGH_ACCURACY;
+  settings.highAccuracy = (h === true || h === 1 || h === 'true');
+  var days = parseInt(s.CFG_POS_MAX_AGE, 10);
+  if (!isNaN(days)) {
+    settings.posMaxAgeMs = days * 24 * 60 * 60 * 1000;
+  }
   var mins = parseInt(s.CFG_WX_INTERVAL, 10);
   if (mins > 0) {
     settings.intervalMs = mins * 60 * 1000;
@@ -365,24 +374,6 @@ function subscribeCalendar() {
   subscribe(req);
 }
 
-// The phone's battery, for the status bar.
-function subscribePhone() {
-  var req = {
-    category: 'phone',
-    item: 'phone_state',
-    properties: ['battery_level'],
-    onData: function (envelope) {
-      var inst = envelope.instances && envelope.instances[0];
-      var level = inst ? numeric((inst.properties || {}).battery_level) : null;
-      if (level !== null) {
-        send({ PHONE_BATT: Math.round(level) });
-      }
-    }
-  };
-  req.onError = sourceError(req);
-  subscribe(req);
-}
-
 // The app's condition vocabulary (`condition_code`), collapsed like the WMO
 // codes above so the row reads the same whichever source filled it.
 function conditionFromCode(code) {
@@ -436,25 +427,95 @@ function subscribeWeather() {
 
 // ---------------------------------------------------------------- refresh ---
 
-// One refresh: today's sun from the location, and the weather from Open-Meteo
-// unless the plugin is keeping the rows current.
+/*
+ * The last position the phone gave us, kept in localStorage so that it
+ * outlives the companion app: on a phone with no network positioning and no
+ * GPS fix, the sun and Open-Meteo would otherwise have nothing to go on. Two
+ * decimals, about a kilometre, which is all either of them needs and is what
+ * Open-Meteo is sent anyway.
+ */
+var POS_KEY = 'termface-last-pos';
+
+// Bits of the POS_STALE key: which rows do not come from a current fix.
+var STALE_SUN = 1;
+var STALE_WEATHER = 2;
+
+function rememberPosition(lat, lon) {
+  try {
+    localStorage.setItem(POS_KEY, JSON.stringify({
+      lat: Math.round(lat * 100) / 100,
+      lon: Math.round(lon * 100) / 100,
+      at: Date.now()
+    }));
+  } catch (err) {
+    console.log('termface: could not store the position: ' + err);
+  }
+}
+
+// The remembered position, or null when there is none or it is past the
+// configured age.
+function recallPosition() {
+  if (settings.posMaxAgeMs < 0) {
+    return null;
+  }
+  var p;
+  try {
+    p = JSON.parse(localStorage.getItem(POS_KEY));
+  } catch (err) {
+    return null;
+  }
+  if (!p || typeof p.lat !== 'number' || typeof p.lon !== 'number') {
+    return null;
+  }
+  if (settings.posMaxAgeMs > 0 && (Date.now() - p.at) > settings.posMaxAgeMs) {
+    return null;
+  }
+  return p;
+}
+
+// Today's sun for a position, and the weather from Open-Meteo unless the
+// plugin is keeping the rows current. `remembered` marks a stand-in position.
+function refreshAt(lat, lon, remembered) {
+  var openMeteo = !pluginWeatherFresh();
+  var out = {
+    POS_STALE: remembered ? (STALE_SUN | (openMeteo ? STALE_WEATHER : 0)) : 0
+  };
+  var sun = sunTimes(lat, lon);
+  if (sun) {
+    out.SUN_RISE = sun.rise;
+    out.SUN_SET = sun.set;
+  }
+  send(out);
+  if (openMeteo) {
+    fetchOpenMeteo(lat, lon);
+  }
+}
+
+// One refresh, from a fresh fix if the phone has one and from the remembered
+// position if not.
 function refresh() {
   navigator.geolocation.getCurrentPosition(
     function (pos) {
-      var lat = pos.coords.latitude;
-      var lon = pos.coords.longitude;
-      var sun = sunTimes(lat, lon);
-      if (sun) {
-        send({ SUN_RISE: sun.rise, SUN_SET: sun.set });
-      }
-      if (!pluginWeatherFresh()) {
-        fetchOpenMeteo(lat, lon);
-      }
+      rememberPosition(pos.coords.latitude, pos.coords.longitude);
+      refreshAt(pos.coords.latitude, pos.coords.longitude, false);
     },
     function (err) {
       console.log('termface: location error ' + err.code + ': ' + err.message);
+      var last = recallPosition();
+      if (last) {
+        console.log('termface: using the position remembered ' +
+                    Math.round((Date.now() - last.at) / 60000) + ' min ago');
+        refreshAt(last.lat, last.lon, true);
+      } else {
+        // Nothing to compute from: whatever sun the watch shows is old.
+        send({ POS_STALE: STALE_SUN });
+      }
     },
-    { timeout: 15000, maximumAge: 10 * 60 * 1000 }
+    {
+      timeout: 15000,
+      maximumAge: 10 * 60 * 1000,
+      enableHighAccuracy: settings.highAccuracy
+    }
   );
 }
 
@@ -466,7 +527,6 @@ Pebble.addEventListener('ready', function () {
   if (pluginsAvailable()) {
     subscribeNotifications();
     subscribeCalendar();
-    subscribePhone();
     subscribeWeather();
   }
   refresh();
@@ -495,13 +555,19 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
   // getSettings() also writes the values to localStorage for next time.
   var dict = clay.getSettings(e.response);
-  var before = settings.fahrenheit;
+  var unitBefore = settings.fahrenheit;
+  var accuracyBefore = settings.highAccuracy;
+  var maxAgeBefore = settings.posMaxAgeMs;
   applySettings(storedSettings());
   send(dict);
-  if (settings.fahrenheit !== before) {
+  if (settings.fahrenheit !== unitBefore) {
     // The cached rows are in the old unit; make the next refresh resend them.
     delete lastSent.TEMP_TXT;
     delete lastSent.WX_TEXT;
+    refresh();
+  } else if (settings.highAccuracy !== accuracyBefore ||
+             settings.posMaxAgeMs !== maxAgeBefore) {
+    // Try at once, so a phone that had no fix does not wait for the next tick.
     refresh();
   }
 });

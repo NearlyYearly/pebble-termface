@@ -108,8 +108,34 @@ module.exports = [
   {
     type: 'section',
     items: [
+      { type: 'heading', defaultValue: 'Location' },
+      {
+        type: 'toggle',
+        messageKey: 'CFG_HIGH_ACCURACY',
+        label: 'Precise location (GPS)',
+        description: 'For sunrise, sunset and Open-Meteo. Off, the phone answers from network positioning alone. Turn it on if those rows stay empty, e.g. on a phone without network positioning; the phone may then wake its GPS on each refresh.',
+        defaultValue: false
+      },
+      {
+        type: 'select',
+        messageKey: 'CFG_POS_MAX_AGE',
+        label: 'Use the last known location for',
+        description: 'When the phone cannot get a position, sunrise, sunset and Open-Meteo use the last one it had, kept on the phone to about 1 km. Rows filled that way are drawn grey.',
+        defaultValue: '7',
+        options: [
+          { label: 'Never', value: '-1' },
+          { label: '1 day', value: '1' },
+          { label: '7 days - default', value: '7' },
+          { label: '30 days', value: '30' },
+          { label: 'No limit', value: '0' }
+        ]
+      }
+    ]
+  },
+  {
+    type: 'section',
+    items: [
       { type: 'heading', defaultValue: 'Battery' },
-      { type: 'text', defaultValue: 'Applies to the watch and, when the plugins are on, to the phone.' },
       {
         type: 'select',
         messageKey: 'CFG_BATT_WARN',

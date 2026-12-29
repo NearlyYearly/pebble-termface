@@ -11,8 +11,8 @@ Latin-1 range, so a `Besprechung mit Müller` renders as itself rather than
 with boxes.
 
 ```
- ▭ 78%   ●○○       ☏ 72  ✉ 3       status bar: battery, page dots,
- 18:00                             phone battery, notifications, link
+ ▭ 78%   ●○○             ✉ 3       status bar: battery, page dots,
+ 18:00                             notifications, link
  thu 24 sep                        179×47px clock, bright green; weekday + date
  ------------------------------
  steps ............... 8421
@@ -39,8 +39,9 @@ termface no longer shows alarms or what is playing.
 | Rules | dark green |
 | Current page dot | green |
 | Notification badge | yellow |
-| Battery at or below the warn / alert threshold (watch and phone) | yellow / red |
+| Battery at or below the warn / alert threshold | yellow / red |
 | Weather older than the stale limit | dark grey |
+| Sun and weather from a remembered position | dark grey |
 
 Everything is defined as `COL_*` macros at the top of `src/c/main.c`.
 
@@ -104,7 +105,7 @@ message keys directly. It wants the numeric key ids from `build/appinfo.json`
 ```bash
 pebble send-app-message $E \
   --string "10006=Team Standup" "10008=14:00" \
-  --int 10001=3 10011=72
+  --int 10001=3
 ```
 
 The ids follow the order of `messageKeys`, so they shift whenever a key is
@@ -211,7 +212,6 @@ emulator capture) and `icon_48x48.png` / `icon_80x80.png` / `icon_144x144.png`.
 | Uptime (time off the charger) | `BatteryStateService`, unplug time in persistent storage | yes | yes |
 | Temperature, sky | phone plugin `weather/location`, else Open-Meteo | no | yes |
 | Sunrise / sunset | computed on the phone from its location | no network | yes |
-| Phone battery | phone plugin `phone/phone_state` | no | yes |
 | Next calendar event | phone plugin `calendar/event` | no | yes |
 | Notification count | phone plugin `notifications/notification` | no | **no** |
 
@@ -248,8 +248,8 @@ still open. Anything that displays it gets it from the phone.
 `src/pkjs/index.js` tries two sources, in order:
 
 1. **Pebble app plugins** (see [Permissions](#permissions)). The app ships
-   built-in `weather/location`, `calendar/event`, `phone/phone_state` and, on
-   Android, `notifications/notification` sources that a watchface can
+   built-in `weather/location`, `calendar/event` and, on Android,
+   `notifications/notification` sources that a watchface can
    subscribe to from its PKJS. Through the plugins, the temperature *and* the
    sky row (high/low, condition) come from the app's own weather, and nothing
    on this face talks to any service at all.
@@ -261,6 +261,16 @@ still open. Anything that displays it gets it from the phone.
 
 Sunrise and sunset need neither: they are computed on the phone from the same
 coarse location with the standard sunrise equation (good to a minute or two).
+
+**When the phone has no position.** Every successful fix is remembered on the
+phone, rounded to two decimals, in the face's own `localStorage`. If a later
+request fails — no network positioning, no GPS fix indoors — the sun and
+Open-Meteo are computed for that remembered position instead, and the rows
+filled that way are drawn grey, because after travelling they describe the
+place you left. How long a remembered position may be used is a setting
+(7 days by default; "never" switches it off). The next real fix restores the
+normal colours. Some companion apps keep a cache of their own, but Rockpool's,
+for one, is lost whenever its background service restarts.
 
 Whatever is unavailable is never sent, and the watch collapses the
 corresponding row — the notification badge disappears, temperature shows
@@ -294,8 +304,7 @@ under **Settings → Debug → Use experimental plugins**. Since **2.0** they ar
 on for everyone and there is no toggle.
 
 `notifications/notification` is an **Android-only** built-in. On iOS the badge
-will simply never appear; weather, sun, the event and the phone battery still
-work.
+will simply never appear; weather, sun and the event still work.
 
 ### Permissions
 
@@ -315,7 +324,7 @@ and the app asks you to approve each one once:
 | `Calendar` | the next event |
 | `Notifications` | the badge (the app always asks for this one) |
 
-The phone battery needs nothing. Any other host is refused by the phone, so
+Any other host is refused by the phone, so
 adding a web request means adding its domain here too; `pebble logs` warns
 in the emulator about any request the phone would refuse.
 
@@ -344,9 +353,9 @@ what this face is built against.
 The stat block has three pages. A **tap or wrist flick** cycles forward, and
 the face returns to page 1 by itself after 15 seconds, so a glance always shows
 the default. Three dots in the status bar show which page is up. They sit
-in the middle of the bar; when the right-hand side is wide (a phone at 100)
-they centre in the space that is left, and if 10+ notifications make it
-narrower still they shrink to fit.
+in the middle of the bar; when the right-hand side is wide (`!bt` next to 10+
+notifications) they centre in the space that is left, and shrink if that is
+still too narrow.
 
 | Page 1 - now | Page 2 - context | Page 3 - the day |
 |---|---|---|
@@ -369,9 +378,9 @@ Page 1 ends with two lines of terminal output. The first is how long the watch
 has been off the charger, printed the way procps `uptime` prints it: `12 min`,
 `7:12`, `1 day, 12 min`, `4 days, 7:12`. The face notes the moment the charger
 comes off and keeps it in persistent storage, so the count survives a restart
-of the face. It reads `--` while the watch is on the charger, and after a fresh
-install until the watch has been charged once, because the firmware does not
-tell an app when it was last charged. If the charger comes off while another
+of the face. It reads `--` while the watch is on the charger. The firmware does not
+tell an app when it was last charged, so after a fresh install the count starts
+when the face first runs and is exact from the next charge on. If the charger comes off while another
 app is open, the count starts when the face comes back.
 
 The second line is the next appointment, start time first (`14:00 Team
@@ -472,6 +481,8 @@ built with [Clay](https://github.com/pebble/clay).
 | Date size | 18 / 20 / 22 / 24 / 26 / 28 px | 26 |
 | Back to page 1 after | 5 / 10 / 15 / 30 / 60 s | 15 s |
 | Fahrenheit (Open-Meteo only) | on / off | off (Celsius) |
+| Precise location (GPS) | on / off | off |
+| Use the last known location for | never / 1 / 7 / 30 days / no limit | 7 days |
 | Weather refresh every | 15 / 30 / 60 / 120 min | 30 min |
 | Dim weather older than | 1 / 2 / 3 / 6 / 12 h | 3 h |
 | Battery yellow at or below | 20 / 30 / 40 / 50 % | 30 % |

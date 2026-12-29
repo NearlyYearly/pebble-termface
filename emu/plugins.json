@@ -11,11 +11,6 @@
       "all_day":   {"boolean": {"value": false}}
     }}
   ],
-  "phone/phone_state": [
-    {"instanceId": "phone", "properties": {
-      "battery_level": {"numericValue": {"value": 72}, "shortText": {"text": "72%"}}
-    }}
-  ],
   "weather/location": [
     {"instanceId": "home", "properties": {
       "temperature":    {"shortText": {"text": "19°C"}, "numericValue": {"value": 19}},
